@@ -21,69 +21,86 @@ public class ProposalsController : ControllerBase
     }
 
     // ------------------ Send RFP to multiple vendors ------------------
+
     [HttpPost("send-rfp")]
-    public async Task<IActionResult> SendRfp([FromBody] JsonElement body, [FromServices] EmailService emailService)
+    public async Task<IActionResult> SendRfp([FromBody] JsonElement body)
     {
-        // Validate RFP ID
-        if (!body.TryGetProperty("rfpId", out var rfpIdProp))
-            return BadRequest(new { error = "rfpId is required" });
+        if (!body.TryGetProperty("rfpId", out var rfpIdElement) ||
+            !body.TryGetProperty("vendorIds", out var vendorIdsElement))
+        {
+            return BadRequest(new { error = "RFP ID and vendor IDs are required." });
+        }
 
-        int rfpId = rfpIdProp.GetInt32();
+        int rfpId = rfpIdElement.GetInt32();
 
-        // Validate vendor IDs
-        if (!body.TryGetProperty("vendorIds", out var vendorIdsProp))
-            return BadRequest(new { error = "vendorIds is required" });
+        var vendorIds = vendorIdsElement
+            .EnumerateArray()
+            .Select(v => v.GetInt32())
+            .Distinct()
+            .ToList();
 
-        var vendorIds = vendorIdsProp.EnumerateArray().Select(v => v.GetInt32()).ToList();
         if (vendorIds.Count == 0)
-            return BadRequest(new { error = "At least one vendor must be selected" });
+            return BadRequest(new { error = "Select at least one vendor." });
 
-        // Load RFP
-        var rfp = await _db.Rfps.FindAsync(rfpId);
-        if (rfp == null)
-            return NotFound(new { error = "RFP not found" });
+        var rfpExists = await _db.Rfps.AnyAsync(r => r.Id == rfpId);
 
-        // Load vendors
-        var vendors = await _db.Vendors
-            .Where(v => vendorIds.Contains(v.Id))
+        if (!rfpExists)
+            return NotFound(new { error = "RFP not found." });
+
+        var existingVendorIds = await _db.RfpVendors
+            .Where(rv => rv.RfpId == rfpId)
+            .Select(rv => rv.VendorId)
             .ToListAsync();
 
-        if (vendors.Count == 0)
-            return BadRequest(new { error = "No valid vendors found" });
+        var validVendorIds = await _db.Vendors
+            .Where(v => vendorIds.Contains(v.Id))
+            .Select(v => v.Id)
+            .ToListAsync();
 
-        //string subject = $"New RFP: {rfp.Title}";
-        string subject = $"RFP #{rfp.Id}: {rfp.Title}";
-        string html = $"<h2>{rfp.Title}</h2><p>{rfp.Description}</p>";
+        if (validVendorIds.Count != vendorIds.Count)
+            return BadRequest(new { error = "One or more vendors were not found." });
 
-        int sentCount = 0;
+        var newInvitations = validVendorIds
+            .Except(existingVendorIds)
+            .Select(vendorId => new RfpVendor
+            {
+                RfpId = rfpId,
+                VendorId = vendorId
+            })
+            .ToList();
 
-        foreach (var vendor in vendors)
+        if (newInvitations.Count > 0)
         {
-            if (string.IsNullOrWhiteSpace(vendor.Email))
-            {
-                // Skip vendors without email and log
-                Console.WriteLine($"Skipping Vendor Id {vendor.Id}, Name: {vendor.VendorName} — Email is null or empty");
-                continue;
-            }
-
-            try
-            {
-                await emailService.SendRfpEmailAsync(vendor.Email, subject, html);
-                sentCount++;
-            }
-            catch (Exception ex)
-            {
-                // Log the failure but don't crash
-                Console.WriteLine($"Failed to send email to {vendor.Email}: {ex.Message}");
-            }
+            _db.RfpVendors.AddRange(newInvitations);
+            await _db.SaveChangesAsync();
         }
 
         return Ok(new
         {
             success = true,
-            totalVendors = vendors.Count,
-            emailsSent = sentCount
+            rfpId,
+            totalSelected = validVendorIds.Count,
+            newlyInvited = newInvitations.Count,
+            alreadyInvited = validVendorIds.Count - newInvitations.Count
         });
+    }
+
+
+
+    [HttpGet("invited-vendors/{rfpId}")]
+    public async Task<IActionResult> GetInvitedVendors(int rfpId)
+    {
+        var vendors = await _db.RfpVendors
+            .Where(rv => rv.RfpId == rfpId)
+            .Select(rv => new
+            {
+                id = rv.Vendor.Id,
+                vendorName = rv.Vendor.VendorName,
+                email = rv.Vendor.Email
+            })
+            .ToListAsync();
+
+        return Ok(vendors);
     }
 
     // ------------------ Simulate vendor proposal ------------------
@@ -123,15 +140,14 @@ public class ProposalsController : ControllerBase
 
 
 
+
     [HttpPost("simulate-ai")]
     public async Task<IActionResult> SimulateAi([FromBody] JsonElement body)
     {
-        if (!body.TryGetProperty("rfpId", out var rfpIdProp) ||
-            !body.TryGetProperty("vendorId", out var vendorIdProp))
-            return BadRequest(new { error = "rfpId and vendorId are required" });
+        if (!body.TryGetProperty("rfpId", out var rfpIdProp))
+            return BadRequest(new { error = "rfpId is required" });
 
         int rfpId = rfpIdProp.GetInt32();
-        int vendorId = vendorIdProp.GetInt32();
 
         var rfp = await _db.Rfps
             .Include(r => r.Items)
@@ -140,114 +156,147 @@ public class ProposalsController : ControllerBase
         if (rfp == null)
             return NotFound(new { error = "RFP not found" });
 
-        var vendor = await _db.Vendors.FindAsync(vendorId);
-        if (vendor == null)
-            return NotFound(new { error = "Vendor not found" });
+        // Get all vendors invited to this RFP
+        var invitedVendors = await _db.RfpVendors
+            .Where(rv => rv.RfpId == rfpId)
+            .Select(rv => rv.Vendor)
+            .ToListAsync();
 
-        // ------------------ BUILD ITEM DESCRIPTION ------------------
+        if (invitedVendors.Count == 0)
+            return BadRequest(new { error = "No vendors invited to this RFP." });
+
+        // Find vendors who already have proposals
+        var existingVendorIds = await _db.Proposals
+            .Where(p => p.RfpId == rfpId)
+            .Select(p => p.VendorId)
+            .ToListAsync();
+
+        var generatedCount = 0;
+        var skippedCount = 0;
+        var errors = new List<string>();
+
         string itemsBlock = string.Join("\n", rfp.Items.Select(i =>
             $"- Name: {i.ItemName}\n  Specs: {i.Specs}\n  Quantity: {i.Quantity}"
         ));
 
-        // ------------------ STRONG JSON-ONLY PROMPT ------------------
-        string prompt = $@"
-                You are an AI that MUST return strict JSON only.
-
-                Generate a vendor proposal for this RFP.
-                Use meaningful item names, realistic prices, and ensure totalPrice equals the sum of item prices.
-
-                Return JSON EXACTLY in this format:
-
-                {{
-                  ""totalPrice"": number,
-                  ""paymentTerms"": ""string"",
-                  ""warranty"": ""string"",
-                  ""items"": [
-                    {{ ""name"": ""string"", ""price"": number }}
-                  ]
-                }}
-
-                Rules:
-                - DO NOT include markdown.
-                - DO NOT include ```json.
-                - DO NOT include commentary.
-                - DO NOT leave fields empty.
-                - Use EACH RFP item to generate a corresponding priced item.
-                - Price must be > 0.
-                - totalPrice must be the sum of all item prices.
-
-                RFP Title: {rfp.Title}
-                Description: {rfp.Description}
-                Budget: {rfp.Budget}
-
-                Items:
-                {itemsBlock}
-
-                Vendor: {vendor.VendorName}
-
-                Return ONLY the JSON. Nothing else.
-                ";
-
-        // ------------------ AI CALL ------------------
-        string aiJson = await _ai.ParseProposalFromTextAsync(prompt);
-        aiJson = aiJson.Trim();
-
-        // Remove accidental code fences
-        if (aiJson.StartsWith("```"))
+        // Generate proposal for every invited vendor
+        foreach (var vendor in invitedVendors)
         {
-            aiJson = aiJson.Replace("```json", "")
-                           .Replace("```", "")
-                           .Trim();
-        }
-
-        // ------------------ JSON PARSE ------------------
-        ParsedProposalDto parsed;
-        try
-        {
-            parsed = JsonSerializer.Deserialize<ParsedProposalDto>(aiJson)!;
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(new
+            if (existingVendorIds.Contains(vendor.Id))
             {
-                error = "AI returned invalid JSON",
-                aiJson,
-                exception = ex.Message
-            });
+                skippedCount++;
+                continue;
+            }
+
+            try
+            {
+                string prompt = $@"
+You are an AI that MUST return strict JSON only.
+
+Generate a realistic vendor proposal for this RFP.
+Use meaningful item names and realistic prices.
+Make the proposal commercially distinct for this vendor.
+Ensure totalPrice equals the sum of item prices.
+
+Return JSON in this format:
+
+{{
+  ""totalPrice"": number,
+  ""paymentTerms"": ""string"",
+  ""warranty"": ""string"",
+  ""items"": [
+    {{ ""name"": ""string"", ""price"": number }}
+  ]
+}}
+
+Rules:
+- Return JSON only.
+- Do not include markdown or commentary.
+- Do not leave fields empty.
+- Include EACH RFP item.
+- Every item price must be greater than zero.
+- totalPrice must equal the sum of item prices.
+
+RFP Title: {rfp.Title}
+Description: {rfp.Description}
+Budget: {rfp.Budget}
+
+Items:
+{itemsBlock}
+
+Vendor: {vendor.VendorName}
+
+Return ONLY JSON.";
+
+                string aiJson = await _ai.ParseProposalFromTextAsync(prompt);
+                aiJson = aiJson.Trim()
+                    .Replace("```json", "")
+                    .Replace("```", "")
+                    .Trim();
+
+                var parsed = JsonSerializer.Deserialize<ParsedProposalDto>(aiJson);
+
+                if (parsed?.Items == null ||
+                    parsed.Items.Count == 0 ||
+                    parsed.Items.Any(i =>
+                        string.IsNullOrWhiteSpace(i.Name) || i.Price <= 0))
+                {
+                    errors.Add($"{vendor.VendorName}: Invalid AI proposal.");
+                    continue;
+                }
+
+                var proposal = new Proposal
+                {
+                    RfpId = rfp.Id,
+                    VendorId = vendor.Id,
+                    TotalPrice = parsed.TotalPrice,
+                    PaymentTerms = parsed.PaymentTerms,
+                    Warranty = parsed.Warranty,
+                    Items = parsed.Items.Select(i => new ProposalItem
+                    {
+                        ItemName = i.Name,
+                        Price = i.Price
+                    }).ToList()
+                };
+
+                _db.Proposals.Add(proposal);
+                await _db.SaveChangesAsync();
+
+                generatedCount++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{vendor.VendorName}: {ex.Message}");
+            }
         }
 
-        // ------------------ FALLBACK VALIDATION ------------------
-        if (parsed.Items == null || parsed.Items.Count == 0)
-            return BadRequest(new { error = "AI returned empty items", aiJson });
-
-        if (parsed.Items.Any(i => string.IsNullOrWhiteSpace(i.Name)))
-            return BadRequest(new { error = "AI returned empty item names", aiJson });
-
-        if (parsed.Items.Any(i => i.Price <= 0))
-            return BadRequest(new { error = "AI returned invalid item prices", aiJson });
-
-        // ------------------ SAVE TO DATABASE ------------------
-        var proposal = new Proposal
-        {
-            RfpId = rfp.Id,
-            VendorId = vendor.Id,
-            TotalPrice = parsed.TotalPrice,
-            PaymentTerms = parsed.PaymentTerms,
-            Warranty = parsed.Warranty,
-            Items = parsed.Items.Select(i => new ProposalItem
+        // Fetch all proposals for this RFP
+        var allProposals = await _db.Proposals
+            .Where(p => p.RfpId == rfpId)
+            .Select(p => new
             {
-                ItemName = i.Name,
-                Price = i.Price
-            }).ToList()
-        };
-
-        _db.Proposals.Add(proposal);
-        await _db.SaveChangesAsync();
+                id = p.Id,
+                vendorId = p.VendorId,
+                vendorName = p.Vendor.VendorName,
+                totalPrice = p.TotalPrice,
+                paymentTerms = p.PaymentTerms,
+                warranty = p.Warranty,
+                items = p.Items.Select(i => new
+                {
+                    itemName = i.ItemName,
+                    price = i.Price
+                }).ToList()
+            })
+            .ToListAsync();
 
         return Ok(new
         {
-            storedProposalId = proposal.Id,
-            parsed
+            rfpId,
+            totalInvited = invitedVendors.Count,
+            generatedCount,
+            skippedCount,
+            errors,
+            proposals = allProposals
         });
     }
 
@@ -276,6 +325,7 @@ public class ProposalsController : ControllerBase
     // ------------------ Compare proposals ------------------
 
     // ------------------ Compare proposals ------------------
+
     [HttpGet("compare/{rfpId}")]
     public async Task<IActionResult> Compare(int rfpId)
     {
@@ -286,13 +336,29 @@ public class ProposalsController : ControllerBase
         if (rfp == null)
             return NotFound(new { error = "RFP not found" });
 
+        // Return previously saved comparison if available
+        if (!string.IsNullOrWhiteSpace(rfp.AiComparisonResult))
+        {
+            try
+            {
+                using var savedDocument = JsonDocument.Parse(rfp.AiComparisonResult);
+                return Ok(savedDocument.RootElement.Clone());
+            }
+            catch (JsonException)
+            {
+                // Generate a fresh comparison if saved JSON is invalid
+            }
+        }
+
         var proposals = await _db.Proposals
             .Include(p => p.Vendor)
             .Include(p => p.Items)
             .Where(p => p.RfpId == rfpId)
             .Where(p => p.TotalPrice > 0 &&
                         p.Items.Count > 0 &&
-                        p.Items.All(i => !string.IsNullOrWhiteSpace(i.ItemName) && i.Price > 0))
+                        p.Items.All(i =>
+                            !string.IsNullOrWhiteSpace(i.ItemName) &&
+                            i.Price > 0))
             .ToListAsync();
 
         if (proposals.Count == 0)
@@ -316,9 +382,9 @@ public class ProposalsController : ControllerBase
             Price = 0
         }).ToList();
 
-        string aiResult = await _ai.CompareProposalsAsync(proposalDtos, rfpItemsDto);
+        string aiResult = await _ai.CompareProposalsAsync(
+            proposalDtos, rfpItemsDto);
 
-        // ---------------- CLEAN AI RESULT ----------------
         string clean = aiResult
             .Replace("```json", "")
             .Replace("```", "")
@@ -326,15 +392,57 @@ public class ProposalsController : ControllerBase
 
         try
         {
-            // parse as JSON
-            var parsed = JsonSerializer.Deserialize<object>(clean);
-            return Ok(parsed);
+            using var document = JsonDocument.Parse(clean);
+            var result = document.RootElement.Clone();
+
+            // Extract and validate the recommended vendor
+            if (result.TryGetProperty("recommendedVendor", out var vendorElement))
+            {
+                string? recommendedVendor = vendorElement.GetString();
+
+                rfp.BestVendorName = proposals
+                    .Select(p => p.Vendor?.VendorName)
+                    .FirstOrDefault(name =>
+                        !string.IsNullOrWhiteSpace(name) &&
+                        string.Equals(
+                            name,
+                            recommendedVendor,
+                            StringComparison.OrdinalIgnoreCase));
+            }
+
+            // Save the complete AI comparison
+            rfp.AiComparisonResult = clean;
+
+            await _db.SaveChangesAsync();
+
+            return Ok(result);
         }
-        catch
+        catch (JsonException)
         {
-            // fallback plain text
             return Ok(new { text = clean });
         }
+    }
+
+
+    [HttpGet("history")]
+    public async Task<IActionResult> GetHistory()
+    {
+        var history = await _db.Rfps
+            .Where(r => r.IsVisibleInHistory)
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .Select(r => new
+            {
+                id = r.Id,
+                title = r.Title,
+                requestedDate = r.CreatedAt,
+                vendorsInvited = _db.RfpVendors
+                    .Count(rv => rv.RfpId == r.Id),
+                bestVendor = r.BestVendorName
+            })
+            .ToListAsync();
+
+        return Ok(history);
     }
 
 }

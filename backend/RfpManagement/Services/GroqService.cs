@@ -23,7 +23,7 @@ namespace RfpManagement.Services
         {
             var body = new
             {
-                model = "llama-3.3-70b-versatile",
+                model = "openai/gpt-oss-120b",
                 messages = new[]
                 {
                     new { role = "user", content = prompt }
@@ -37,8 +37,16 @@ namespace RfpManagement.Services
             );
 
             var res = await _httpClient.PostAsync("chat/completions", content);
-            res.EnsureSuccessStatusCode();
+
             var json = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                throw new Exception(
+                    $"Groq API Error: {(int)res.StatusCode} " +
+                    $"{res.StatusCode}. Response: {json}"
+                );
+            }
 
             using var doc = JsonDocument.Parse(json);
             return doc.RootElement
@@ -66,28 +74,33 @@ namespace RfpManagement.Services
 
 
         //compare multiple vendor proposal against RFP and return summary and recommendation
+
         public async Task<string> CompareProposalsAsync(object proposals, object rfp)
         {
-
             string prompt =
-    "You are an expert procurement evaluator. Compare these vendor proposals:\n\n" +
-    JsonSerializer.Serialize(proposals) +
-    "\n\nRFP Requirements:\n" +
-    JsonSerializer.Serialize(rfp) +
-    "\n\nReturn STRICT JSON. Fill in the summaries and recommendation with meaningful text based on the proposals and RFP. Example format:\n\n" +
-    "{\n" +
-    "  \"summaries\": [\n" +
-    "    {\n" +
-    "      \"vendor\": \"Vendor A\",\n" +
-    "      \"score\": 85,\n" +
-    "      \"summary\": \"Vendor A meets most RFP requirements but is slightly over budget.\"\n" +
-    "    }\n" +
-    "  ],\n" +
-    "  \"recommendation\": \"Select Vendor A due to overall compliance and cost-effectiveness.\"\n" +
-    "}\n\n" +
-    "Return ONLY valid JSON. Do NOT leave summary or recommendation blank.";
-
-
+                "You are an expert procurement evaluator. Compare these vendor proposals:\n\n" +
+                JsonSerializer.Serialize(proposals) +
+                "\n\nRFP Requirements:\n" +
+                JsonSerializer.Serialize(rfp) +
+                "\n\nReturn STRICT JSON in this exact format:\n\n" +
+                "{\n" +
+                "  \"summaries\": [\n" +
+                "    {\n" +
+                "      \"vendor\": \"Vendor A\",\n" +
+                "      \"score\": 85,\n" +
+                "      \"summary\": \"Vendor A meets most RFP requirements.\"\n" +
+                "    }\n" +
+                "  ],\n" +
+                "  \"recommendedVendor\": \"Vendor A\",\n" +
+                "  \"recommendation\": \"Select Vendor A due to overall compliance and cost-effectiveness.\"\n" +
+                "}\n\n" +
+                "Rules:\n" +
+                "- recommendedVendor must exactly match one of the supplied vendor names.\n" +
+                "- Select the vendor with the best overall suitability, considering price, quality and RFP requirements.\n" +
+                "- Scores must be between 0 and 100.\n" +
+                "- Do not invent vendors.\n" +
+                "- Do not leave fields blank.\n" +
+                "- Return ONLY valid JSON.";
 
             return await CallGroqChatAsync(prompt);
         }

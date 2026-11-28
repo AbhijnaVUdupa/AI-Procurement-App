@@ -11,4 +11,9 @@ public class Rfp
     public string Warranty { get; set; } = "";
     public List<RfpItem> Items { get; set; } = new();
     public List<Proposal> Proposals { get; set; } = new();
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? BestVendorName { get; set; }
+    public string? AiComparisonResult { get; set; }
+
+    public bool IsVisibleInHistory { get; set; } = true;
 }

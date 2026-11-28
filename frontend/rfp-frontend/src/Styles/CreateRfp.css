@@ -1,0 +1,36 @@
+/* Structured RFP preview */
+
+.rfpDetails label {
+  display: block;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.rfpDetails p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: #1f2937;
+  line-height: 1.5;
+}
+
+.rfpDetails table th,
+.rfpDetails table td {
+  padding: 12px 14px;
+  text-align: left;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.rfpDetails table th {
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rfpDetails table tbody tr:last-child td {
+  border-bottom: none;
+}

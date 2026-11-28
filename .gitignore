@@ -1,0 +1,36 @@
+
+# .NET build output
+**/bin/
+**/obj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local configuration and secrets
+**/appsettings.Development.json
+**/appsettings.production.json
+**/appsettings.Local.json
+**/appsettings.*.local.json
+**/secrets.json
+**/.env
+**/.env.*
+!**/.env.example
+
+# Logs
+**/*.log
+
+# Test and coverage results
+**/TestResults/
+**/coverage/
+
+# Frontend dependencies and build output
+**/node_modules/
+**/dist/
+
+# OS-generated files
+.DS_Store
+Thumbs.db

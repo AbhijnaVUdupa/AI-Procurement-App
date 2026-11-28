@@ -13,6 +13,7 @@ namespace RfpManagement.Data
         public DbSet<Proposal> Proposals { get; set; }
         public DbSet<ProposalItem> ProposalItems { get; set; }
         public DbSet<Attachment> Attachments { get; set; }
+        public DbSet<RfpVendor> RfpVendors { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -34,6 +35,20 @@ namespace RfpManagement.Data
             modelBuilder.Entity<ProposalItem>()
                 .Property(i => i.Price)
                 .HasPrecision(18, 2);
+
+            modelBuilder.Entity<RfpVendor>()
+    .HasIndex(rv => new { rv.RfpId, rv.VendorId })
+    .IsUnique();
+
+            modelBuilder.Entity<RfpVendor>()
+                .HasOne(rv => rv.Rfp)
+                .WithMany()
+                .HasForeignKey(rv => rv.RfpId);
+
+            modelBuilder.Entity<RfpVendor>()
+                .HasOne(rv => rv.Vendor)
+                .WithMany()
+                .HasForeignKey(rv => rv.VendorId);
 
             base.OnModelCreating(modelBuilder);
         }

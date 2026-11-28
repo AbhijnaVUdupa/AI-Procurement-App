@@ -2,8 +2,24 @@
 using RfpManagement.Data;
 using RfpManagement.Models;
 using RfpManagement.Services;
-
+using Microsoft.Data.SqlClient;
 var builder = WebApplication.CreateBuilder(args);
+
+var connectionString = builder.Configuration
+    .GetConnectionString("DefaultConnection");
+
+try
+{
+    using var connection = new SqlConnection(connectionString);
+    connection.Open();
+
+    Console.WriteLine("Database connection successful!");
+}
+catch (Exception ex)
+{
+    Console.WriteLine("Database connection failed!");
+    Console.WriteLine(ex.Message);
+}
 
 // Services
 builder.Services.AddControllers();
@@ -25,8 +41,6 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // AI + Email services
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<GroqService>();
-builder.Services.AddSingleton<EmailService>();
-builder.Services.AddScoped<EmailReceiverService>();
 
 
 // 🔥 MUST be registered BEFORE app.Build()
@@ -35,10 +49,54 @@ builder.Services.AddScoped<EmailReceiverService>();
 var app = builder.Build();
 
 // ---------- Seed Vendor Master ----------
+// ---------- Seed Vendor Master ----------
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var connection = db.Database.GetDbConnection();
 
+    Console.WriteLine($"EF Server: {connection.DataSource}");
+    Console.WriteLine($"EF Database: {connection.Database}");
+
+    connection.Open();
+
+    try
+    {
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = @"
+                SELECT
+                    DB_NAME() + ' | ' +
+                    COALESCE(
+                        OBJECT_SCHEMA_NAME(OBJECT_ID('dbo.Vendors')) + '.' +
+                        OBJECT_NAME(OBJECT_ID('dbo.Vendors')),
+                        'Vendors NOT FOUND'
+                    )";
+
+            Console.WriteLine("EF Database Check: " + command.ExecuteScalar());
+        }
+
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = @"
+                SELECT physical_name
+                FROM sys.database_files";
+
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    Console.WriteLine("EF Database File: " + reader.GetString(0));
+                }
+            }
+        }
+    }
+    finally
+    {
+        connection.Close();
+    }
+
+    // Existing vendor seeding
     if (!db.Vendors.Any())
     {
         db.Vendors.AddRange(
@@ -50,6 +108,7 @@ using (var scope = app.Services.CreateScope())
         db.SaveChanges();
     }
 }
+// ----------------------------------------
 // ----------------------------------------
 
 // Middlewares

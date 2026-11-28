@@ -9,19 +9,23 @@ import CompareRfp from "/src/pages/Compare";
 import SendRfp from "/src/pages/SendRfp";
 import SimulateProposal from "/src/pages/SimulateProposal";
 import Navbar from "/src/Components/Navbar"
+import History from "./Pages/History";
+import Home from "./Pages/Home";
 function App() {
   const [count, setCount] = useState(0)
 
   return (
     <>
      <BrowserRouter>
-          <Navbar />
-
       <Routes>
+        <Route path="/" element={<Home />} />
         <Route path="/create-rfp" element={<CreateRfp />} />
         <Route path="/send-rfp" element={<SendRfp />} />
         <Route path="/compare" element={<CompareRfp />} />
+<Route path="/compare/:rfpId" element={<CompareRfp />} />
         <Route path="/simulate" element={<SimulateProposal/>}/>
+
+        <Route path="/history" element={<History />} />
       </Routes>
     </BrowserRouter>
     </>
