@@ -8,6 +8,7 @@ import SimulateProposal from "./Pages/SimulateProposal";
 import Navbar from "./Components/Navbar";
 import History from "./Pages/History";
 import Home from "./Pages/Home";
+import { useState } from "react";
 function App() {
   const [count, setCount] = useState(0)
 
