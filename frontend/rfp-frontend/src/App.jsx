@@ -1,14 +1,11 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from '/vite.svg'
-import './App.css'
-import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
-import CreateRfp from "/src/pages/CreateRfp";
-import Vendors from "/src/pages/Vendors";
-import CompareRfp from "/src/pages/Compare";
-import SendRfp from "/src/pages/SendRfp";
-import SimulateProposal from "/src/pages/SimulateProposal";
-import Navbar from "/src/Components/Navbar"
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import "./App.css";
+
+import CreateRfp from "./Pages/CreateRfp";
+import CompareRfp from "./Pages/Compare";
+import SendRfp from "./Pages/SendRfp";
+import SimulateProposal from "./Pages/SimulateProposal";
+import Navbar from "./Components/Navbar";
 import History from "./Pages/History";
 import Home from "./Pages/Home";
 function App() {
