@@ -36,7 +36,7 @@ builder.Services.AddCors(options =>
               .AllowCredentials()
               .WithOrigins(
                   "http://localhost:5173",
-                  "https://vercel.app"
+                  "https://ai-procurement-app-tan.vercel.app"
               ));
 });
 
