@@ -127,6 +127,6 @@ if (app.Environment.IsDevelopment())
 app.UseCors("AllowFrontend");
 app.UseHttpsRedirection();
 app.UseAuthorization();
-app.MapGet("/api/health", () => Results.Ok(new { status = "awake" }));
+app.MapMethods("/api/health", new[] { "GET", "HEAD" }, () => Results.Ok(new { status = "awake" }));
 app.MapControllers();
 app.Run();
